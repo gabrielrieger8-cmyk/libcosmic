@@ -56,7 +56,7 @@ where
             width: 0.0,
             padding: Padding::ZERO,
             text_size: None,
-            text_line_height: text::LineHeight::Absolute(Pixels::from(16.0)),
+            text_line_height: text::LineHeight::Absolute(Pixels::from(crate::font::line_px(16.0))),
             style: Default::default(),
         }
     }
@@ -164,7 +164,14 @@ impl<'a, Message: 'a> Overlay<'a, Message> {
                 text_line_height,
             })
             .padding(padding),
+        )
+        // gr08: no scrollbar, as GNOME's dropdown lists (the wheel scrolls,
+        // as gr08-shell's FastWheel).
+        .direction(iced_widget::scrollable::Direction::Vertical(
+            iced_widget::scrollable::Scrollbar::hidden(),
         ))
+        .gr08_fast_wheel(true)
+        .class(crate::style::iced::Scrollable::Minimal))
         .class(crate::style::Container::Dropdown);
 
         state.tree.diff(&mut container as &mut dyn Widget<_, _, _>);

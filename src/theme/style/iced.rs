@@ -586,14 +586,22 @@ impl iced_container::Catalog for Theme {
 
             Container::Secondary => Container::secondary(cosmic, self.transparent),
 
+            // gr08: the open list is the card it opens over (primary.base,
+            // as dropdown::menu::Appearance paints under it), with the same
+            // hairline edge and corners, not background.component's gray.
             Container::Dropdown => iced_container::Style {
                 icon_color: None,
                 text_color: None,
-                background: Some(iced::Background::Color(cosmic.bg_component_color().into())),
+                background: Some(iced::Background::Color(
+                    cosmic.primary(self.transparent).base.into(),
+                )),
                 border: Border {
-                    color: cosmic.bg_component_divider().into(),
+                    color: Color {
+                        a: 0.08,
+                        ..Color::from(cosmic.on_bg_color())
+                    },
                     width: 1.0,
-                    radius: cosmic.corner_radii.radius_s.into(),
+                    radius: cosmic.corner_radii.radius_m.into(),
                 },
                 shadow: Shadow::default(),
                 snap: true,
@@ -847,13 +855,21 @@ impl pick_list::Catalog for Theme {
             handle_color: cosmic.on_bg_color().into(),
         };
 
+        // gr08: hover and open lay a 5 % veil (white in dark, black in
+        // light) over whatever is under the button, not the page's opaque
+        // color: over a card or a consumer's pill that drew a darker plate
+        // inside it, ringed by the pill's own color.
+        let veil = if self.theme_type.is_dark() {
+            Color::from_rgba(1.0, 1.0, 1.0, 0.05)
+        } else {
+            Color::from_rgba(0.0, 0.0, 0.0, 0.05)
+        };
         match status {
             pick_list::Status::Active => appearance,
-            pick_list::Status::Hovered => pick_list::Style {
-                background: Background::Color(cosmic.background(self.transparent).base.into()),
+            pick_list::Status::Hovered | pick_list::Status::Opened { .. } => pick_list::Style {
+                background: Background::Color(veil),
                 ..appearance
             },
-            pick_list::Status::Opened { is_hovered: _ } => appearance,
         }
     }
 }
@@ -931,18 +947,18 @@ impl toggler::Catalog for Theme {
                     | toggler::Status::Disabled { is_toggled: true }
             ) {
                 cosmic.accent.base.into()
-            } else if cosmic.is_dark {
-                cosmic.palette.neutral_6.into()
             } else {
-                cosmic.palette.neutral_5.into()
+                // gr08: GNOME's off track, the text color at 15 %.
+                Color { a: 0.15, ..Color::from(cosmic.on_bg_color()) }.into()
             },
-            foreground: cosmic.palette.neutral_2.into(),
+            // gr08: GNOME's white knob, on and off.
+            foreground: Color::WHITE.into(),
             border_radius: cosmic.radius_xl().into(),
             handle_radius: cosmic
                 .radius_xl()
                 .map(|x| (x - HANDLE_MARGIN).max(0.0))
                 .into(),
-            handle_margin: HANDLE_MARGIN,
+            handle_margin: HANDLE_MARGIN + 1.0,
             background_border_width: 0.0,
             background_border_color: Color::TRANSPARENT,
             foreground_border_width: 0.0,
@@ -957,17 +973,11 @@ impl toggler::Catalog for Theme {
                 toggler::Style {
                     background: if is_active {
                         over(neutral_10, cosmic.accent_color())
+                            .into()
                     } else {
-                        over(
-                            neutral_10,
-                            if cosmic.is_dark {
-                                cosmic.palette.neutral_6
-                            } else {
-                                cosmic.palette.neutral_5
-                            },
-                        )
-                    }
-                    .into(),
+                        // gr08: off track a shade stronger under the pointer.
+                        Color { a: 0.22, ..Color::from(cosmic.on_bg_color()) }.into()
+                    },
                     ..active
                 }
             }
@@ -1157,6 +1167,9 @@ impl scrollable::Catalog for Theme {
     }
 
     fn style(&self, class: &Self::Class<'_>, status: scrollable::Status) -> scrollable::Style {
+        if matches!(class, Scrollable::Minimal) {
+            return gr08_minimal_scrollable(self, status);
+        }
         match status {
             scrollable::Status::Active {
                 is_horizontal_scrollbar_disabled: _,
@@ -1670,5 +1683,53 @@ impl Base for Theme {
                 theme,
             } => &theme.name,
         }
+    }
+}
+
+/*
+ * Float (gr08: iced's float widget had no catalog for the COSMIC theme, so
+ * apps could not translate or scale content, e.g. to animate it in).
+ */
+impl iced_widget::float::Catalog for Theme {
+    type Class<'a> = Box<dyn Fn(&Theme) -> iced_widget::float::Style + 'a>;
+
+    fn default<'a>() -> Self::Class<'a> {
+        Box::new(|_| iced_widget::float::Style::default())
+    }
+
+    fn style(&self, class: &Self::Class<'_>) -> iced_widget::float::Style {
+        class(self)
+    }
+}
+
+/// gr08: GNOME's overlay scrollbar for the Minimal class: no rail, a fully
+/// rounded thumb in the text color, faint at rest (25 %), firmer under the
+/// pointer (40 %) and while dragged (55 %).
+fn gr08_minimal_scrollable(theme: &Theme, status: scrollable::Status) -> scrollable::Style {
+    let on: Color = theme.cosmic().on_bg_color().into();
+    let alpha = match status {
+        scrollable::Status::Active { .. } => 0.35,
+        scrollable::Status::Hovered { .. } => 0.45,
+        scrollable::Status::Dragged { .. } => 0.55,
+    };
+    let rail = scrollable::Rail {
+        background: None,
+        border: Border::default(),
+        scroller: scrollable::Scroller {
+            background: Color { a: on.a * alpha, ..on }.into(),
+            border: Border { radius: 999.0.into(), ..Default::default() },
+        },
+    };
+    scrollable::Style {
+        container: iced_container::Style::default(),
+        vertical_rail: rail,
+        horizontal_rail: rail,
+        gap: None,
+        auto_scroll: AutoScroll {
+            background: Color::TRANSPARENT.into(),
+            border: Border::default(),
+            shadow: Shadow::default(),
+            icon: Color::TRANSPARENT,
+        },
     }
 }

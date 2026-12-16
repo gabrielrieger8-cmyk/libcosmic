@@ -144,7 +144,7 @@ where
             this.model.visible.month(),
             this.model.visible.year()
         ))
-        .size(18);
+        .size(crate::font::text_px(18.0));
 
         let day = text::body(translate_weekday!(this.model.visible.weekday(), long));
 

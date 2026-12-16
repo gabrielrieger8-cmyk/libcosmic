@@ -29,8 +29,8 @@ pub fn title1<'a>(text: impl Into<Cow<'a, str>> + 'a) -> Text<'a, crate::Theme, 
     #[inline(never)]
     fn inner(text: Cow<str>) -> Text<crate::Theme, Renderer> {
         Text::new(text)
-            .size(35.0)
-            .line_height(LineHeight::Absolute(52.0.into()))
+            .size(crate::font::text_px(35.0))
+            .line_height(LineHeight::Absolute(crate::font::line_px(52.0).into()))
             .font(crate::font::semibold())
     }
 
@@ -42,8 +42,8 @@ pub fn title2<'a>(text: impl Into<Cow<'a, str>> + 'a) -> Text<'a, crate::Theme, 
     #[inline(never)]
     fn inner(text: Cow<str>) -> Text<crate::Theme, Renderer> {
         Text::new(text)
-            .size(29.0)
-            .line_height(LineHeight::Absolute(43.0.into()))
+            .size(crate::font::text_px(29.0))
+            .line_height(LineHeight::Absolute(crate::font::line_px(43.0).into()))
             .font(crate::font::semibold())
     }
 
@@ -55,8 +55,8 @@ pub fn title3<'a>(text: impl Into<Cow<'a, str>> + 'a) -> Text<'a, crate::Theme, 
     #[inline(never)]
     fn inner(text: Cow<str>) -> Text<crate::Theme, Renderer> {
         Text::new(text)
-            .size(24.0)
-            .line_height(LineHeight::Absolute(36.0.into()))
+            .size(crate::font::text_px(24.0))
+            .line_height(LineHeight::Absolute(crate::font::line_px(36.0).into()))
             .font(crate::font::bold())
     }
 
@@ -68,8 +68,8 @@ pub fn title4<'a>(text: impl Into<Cow<'a, str>> + 'a) -> Text<'a, crate::Theme, 
     #[inline(never)]
     fn inner(text: Cow<str>) -> Text<crate::Theme, Renderer> {
         Text::new(text)
-            .size(20.0)
-            .line_height(LineHeight::Absolute(30.0.into()))
+            .size(crate::font::text_px(20.0))
+            .line_height(LineHeight::Absolute(crate::font::line_px(30.0).into()))
             .font(crate::font::bold())
     }
 
@@ -81,8 +81,8 @@ pub fn heading<'a>(text: impl Into<Cow<'a, str>> + 'a) -> Text<'a, crate::Theme,
     #[inline(never)]
     fn inner(text: Cow<str>) -> Text<crate::Theme, Renderer> {
         Text::new(text)
-            .size(14.0)
-            .line_height(LineHeight::Absolute(iced::Pixels(21.0)))
+            .size(crate::font::text_px(14.0))
+            .line_height(LineHeight::Absolute(crate::font::line_px(21.0).into()))
             .font(crate::font::bold())
     }
 
@@ -94,8 +94,8 @@ pub fn caption_heading<'a>(text: impl Into<Cow<'a, str>> + 'a) -> Text<'a, crate
     #[inline(never)]
     fn inner(text: Cow<str>) -> Text<crate::Theme, Renderer> {
         Text::new(text)
-            .size(12.0)
-            .line_height(LineHeight::Absolute(iced::Pixels(17.0)))
+            .size(crate::font::text_px(12.0))
+            .line_height(LineHeight::Absolute(crate::font::line_px(17.0).into()))
             .font(crate::font::semibold())
     }
 
@@ -107,8 +107,8 @@ pub fn body<'a>(text: impl Into<Cow<'a, str>> + 'a) -> Text<'a, crate::Theme, Re
     #[inline(never)]
     fn inner(text: Cow<str>) -> Text<crate::Theme, Renderer> {
         Text::new(text)
-            .size(14.0)
-            .line_height(LineHeight::Absolute(21.0.into()))
+            .size(crate::font::text_px(14.0))
+            .line_height(LineHeight::Absolute(crate::font::line_px(21.0).into()))
             .font(crate::font::default())
     }
 
@@ -120,8 +120,8 @@ pub fn caption<'a>(text: impl Into<Cow<'a, str>> + 'a) -> Text<'a, crate::Theme,
     #[inline(never)]
     fn inner(text: Cow<str>) -> Text<crate::Theme, Renderer> {
         Text::new(text)
-            .size(12.0)
-            .line_height(LineHeight::Absolute(17.0.into()))
+            .size(crate::font::text_px(12.0))
+            .line_height(LineHeight::Absolute(crate::font::line_px(17.0).into()))
             .font(crate::font::default())
     }
 
@@ -133,8 +133,8 @@ pub fn monotext<'a>(text: impl Into<Cow<'a, str>> + 'a) -> Text<'a, crate::Theme
     #[inline(never)]
     fn inner(text: Cow<str>) -> Text<crate::Theme, Renderer> {
         Text::new(text)
-            .size(14.0)
-            .line_height(LineHeight::Absolute(20.0.into()))
+            .size(crate::font::text_px(14.0))
+            .line_height(LineHeight::Absolute(crate::font::line_px(20.0).into()))
             .font(crate::font::mono())
     }
 

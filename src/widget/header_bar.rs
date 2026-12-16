@@ -424,7 +424,7 @@ impl<'a, Message: Clone + 'static> HeaderBar<'a, Message> {
                 sharp_corners: self.sharp_corners,
                 transparent: !is_ssd,
             })
-            .height(Length::Fixed(32.0 + padding[0] as f32 + padding[2] as f32))
+            .height(Length::Fixed(crate::font::text_grow(32.0) + padding[0] as f32 + padding[2] as f32))
             .padding(padding)
             .apply(widget::mouse_area);
 

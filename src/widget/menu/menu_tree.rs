@@ -149,7 +149,7 @@ where
             .height(Length::Fill)
             .width(Length::Fill),
     )
-    .height(Length::Fixed(36.0))
+    .height(Length::Fixed(crate::font::text_grow(36.0)))
     .padding([4, 16])
     .width(Length::Fill)
     .class(theme::Button::MenuItem)

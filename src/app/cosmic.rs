@@ -119,7 +119,20 @@ where
         #[cfg(all(feature = "dbus-config", target_os = "linux"))]
         {
             use iced_futures::futures::executor::block_on;
-            core.settings_daemon = block_on(cosmic_config::dbus::settings_daemon_proxy()).ok();
+            // gr08: only while cosmic-settings-daemon owns its name. A proxy to
+            // an unowned name makes watch_config pick the D-Bus watcher, which
+            // then fails for ever ("Failed to create watcher for
+            // com.system76.CosmicTheme.Mode") and the theme never follows a
+            // change; with None it falls back to the inotify watcher.
+            core.settings_daemon = block_on(async {
+                let proxy = cosmic_config::dbus::settings_daemon_proxy().await.ok()?;
+                let dbus = zbus::fdo::DBusProxy::new(proxy.inner().connection()).await.ok()?;
+                let owned = dbus.name_has_owner(proxy.inner().destination().clone()).await.ok()?;
+                if !owned {
+                    tracing::info!("cosmic-settings-daemon is not running: config watched by inotify");
+                }
+                owned.then_some(proxy)
+            });
         }
         let id = core.main_window_id().unwrap_or(window::Id::RESERVED);
 

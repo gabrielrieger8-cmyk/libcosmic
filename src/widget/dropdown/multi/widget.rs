@@ -88,7 +88,7 @@ impl<'a, S: AsRef<str>, Message: 'a, Item: Clone + PartialEq + 'static>
             self.width,
             self.gap,
             self.padding,
-            self.text_size.unwrap_or(14.0),
+            self.text_size.unwrap_or_else(|| crate::font::text_px(14.0)),
             self.text_line_height,
             self.font,
             self.selections.selected.as_ref().and_then(|id| {
@@ -195,7 +195,7 @@ impl<'a, S: AsRef<str>, Message: 'a, Item: Clone + PartialEq + 'static>
             state,
             self.gap,
             self.padding,
-            self.text_size.unwrap_or(14.0),
+            self.text_size.unwrap_or_else(|| crate::font::text_px(14.0)),
             self.font,
             self.text_line_height,
             self.selections,

@@ -52,6 +52,8 @@ pub(crate) struct MenuBarStateInner {
     pub(crate) vertical_direction: Direction,
     /// List of all menu states
     pub(crate) menu_states: Vec<MenuState>,
+    /// gr08: what the wheel still has to glide (FastWheel).
+    pub(crate) gr08_wheel: super::menu_inner::Gr08Wheel,
 }
 impl MenuBarStateInner {
     /// get the list of indices hovered for the menu
@@ -67,6 +69,7 @@ impl MenuBarStateInner {
         self.open = false;
         self.active_root = Vec::new();
         self.menu_states.clear();
+        self.gr08_wheel = super::menu_inner::Gr08Wheel::default();
     }
 }
 impl Default for MenuBarStateInner {
@@ -80,6 +83,7 @@ impl Default for MenuBarStateInner {
             horizontal_direction: Direction::Positive,
             vertical_direction: Direction::Positive,
             menu_states: Vec::new(),
+            gr08_wheel: super::menu_inner::Gr08Wheel::default(),
             popup_id: HashMap::new(),
             bar_pressed: false,
         }

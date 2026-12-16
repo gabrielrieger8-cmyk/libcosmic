@@ -57,7 +57,7 @@ pub(crate) fn iced_settings<App: Application>(
     iced.default_font = settings
         .default_font
         .unwrap_or_else(|| crate::font::from_config(&crate::theme::active().cosmic().font));
-    iced.default_text_size = iced::Pixels(settings.default_text_size);
+    iced.default_text_size = iced::Pixels(crate::font::text_px(settings.default_text_size));
     let exit_on_close = settings.exit_on_close;
     iced.is_daemon = false;
     iced.exit_on_close_request = settings.is_daemon;

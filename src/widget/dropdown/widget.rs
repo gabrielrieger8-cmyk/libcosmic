@@ -25,6 +25,9 @@ pub type DropdownView<Message> = Arc<dyn Fn() -> Element<'static, Message> + Sen
 static AUTOSIZE_ID: LazyLock<crate::widget::Id> =
     LazyLock::new(|| crate::widget::Id::new("cosmic-applet-autosize"));
 
+/// gr08: upstream's icon size and text offset on the closed button.
+const GR08_ICON: (f32, f32) = (20.0, 24.0);
+
 /// A widget for selecting a single value from a list of selections.
 #[derive(Setters)]
 pub struct Dropdown<'a, S: AsRef<str> + Send + Sync + Clone + 'static, Message, AppMessage>
@@ -39,6 +42,21 @@ where
     selections: Cow<'a, [S]>,
     #[setters]
     icons: Cow<'a, [icon::Handle]>,
+    /// gr08: the shown option's icon: its size, and the space kept for it
+    /// and the gap after it (upstream: 20 and 24). The menu keeps its own.
+    #[setters(skip)]
+    gr08_icon: (f32, f32),
+    /// gr08: the icon drawn when no option is selected.
+    #[setters(strip_option)]
+    gr08_placeholder_icon: Option<icon::Handle>,
+    /// gr08: the corner radius of the hover/open fill, when the consumer
+    /// draws a pill under the dropdown (the fill must match it exactly).
+    #[setters(skip)]
+    gr08_radius: Option<f32>,
+    /// gr08: the ink of the text, the caret, the list's rows and its check,
+    /// when the consumer's palette has its own text color.
+    #[setters(skip)]
+    gr08_ink: Option<iced::Color>,
     #[setters(skip)]
     selected: Option<usize>,
     #[setters(into)]
@@ -87,6 +105,10 @@ where
             on_selected: Arc::new(on_selected),
             selections,
             icons: Cow::Borrowed(&[]),
+            gr08_icon: GR08_ICON,
+            gr08_placeholder_icon: None,
+            gr08_radius: None,
+            gr08_ink: None,
             selected,
             placeholder: None,
             width: Length::Shrink,
@@ -117,6 +139,10 @@ where
             on_selected,
             selections,
             icons,
+            gr08_icon,
+            gr08_placeholder_icon,
+            gr08_radius,
+            gr08_ink,
             selected,
             placeholder,
             width,
@@ -134,6 +160,10 @@ where
             on_selected,
             selections,
             icons,
+            gr08_icon,
+            gr08_placeholder_icon,
+            gr08_radius,
+            gr08_ink,
             selected,
             placeholder,
             width,
@@ -151,6 +181,26 @@ where
 
     pub fn id(mut self, id: Id) -> Self {
         self.id = Some(id);
+        self
+    }
+
+    /// gr08: the ink of the text, the caret and the open list (rows and
+    /// check), instead of the theme's.
+    pub fn gr08_ink(mut self, ink: iced::Color) -> Self {
+        self.gr08_ink = Some(ink);
+        self
+    }
+
+    /// gr08: the hover/open fill's corner radius (the pill under it).
+    pub fn gr08_radius(mut self, radius: f32) -> Self {
+        self.gr08_radius = Some(radius);
+        self
+    }
+
+    /// gr08: draws the shown option's icon `size` px wide and starts its text
+    /// `text_at` px after the icon's left edge.
+    pub fn gr08_icon(mut self, size: f32, text_at: f32) -> Self {
+        self.gr08_icon = (size, text_at);
         self
     }
 
@@ -189,31 +239,31 @@ where
             .selections
             .resize_with(self.selections.len(), crate::Plain::default);
         state.hashes.resize(self.selections.len(), 0);
+        state.gr08_wanted.resize(self.selections.len(), 0);
+        state.gr08_shape = Some(Gr08Shape {
+            // TODO use the renderer default size
+            size: self.text_size.unwrap_or_else(|| crate::font::text_px(14.0)),
+            line_height: self.text_line_height,
+            font: self.font.unwrap_or_else(crate::font::default),
+        });
 
         for (i, selection) in self.selections.iter().enumerate() {
             let mut hasher = DefaultHasher::new();
             selection.as_ref().hash(&mut hasher);
             let text_hash = hasher.finish();
 
-            if state.hashes[i] == text_hash {
-                continue;
+            if state.gr08_wanted[i] != text_hash {
+                selections_changed = true;
+                state.gr08_wanted[i] = text_hash;
             }
+        }
 
-            selections_changed = true;
-            state.hashes[i] = text_hash;
-            state.selections[i].update(Text {
-                content: selection.as_ref(),
-                bounds: Size::INFINITE,
-                // TODO use the renderer default size
-                size: iced::Pixels(self.text_size.unwrap_or(14.0)),
-                line_height: self.text_line_height,
-                font: self.font.unwrap_or_else(crate::font::default),
-                align_x: text::Alignment::Left,
-                align_y: alignment::Vertical::Top,
-                shaping: text::Shaping::Advanced,
-                wrapping: text::Wrapping::default(),
-                ellipsize: text::Ellipsize::default(),
-            });
+        // gr08: only the option shown is shaped now; the rest wait for the
+        // menu to open (a list of every font cost a page 19 ms a visit).
+        if state.is_open.load(Ordering::SeqCst) {
+            state.gr08_shape_all(&self.selections);
+        } else if let Some(i) = self.selected {
+            state.gr08_shape_one(&self.selections, i);
         }
 
         if state.is_open.load(Ordering::SeqCst) && selections_changed {
@@ -238,7 +288,7 @@ where
             self.width,
             self.gap,
             self.padding,
-            self.text_size.unwrap_or(14.0),
+            self.text_size.unwrap_or_else(|| crate::font::text_px(14.0)),
             self.text_line_height,
             self.font,
             self.selected.and_then(|id| {
@@ -248,7 +298,11 @@ where
                     .zip(tree.state.downcast_mut::<State>().selections.get_mut(id))
             }),
             self.placeholder.as_deref(),
-            !self.icons.is_empty(),
+            if self.icons.is_empty() {
+                0.0
+            } else {
+                self.gr08_icon.1
+            },
         )
     }
 
@@ -319,7 +373,13 @@ where
             self.text_line_height,
             font,
             self.selected.and_then(|id| self.selections.get(id)),
-            self.selected.and_then(|id| self.icons.get(id)),
+            match self.selected {
+                Some(id) => self.icons.get(id),
+                None => self.gr08_placeholder_icon.as_ref(),
+            },
+            self.gr08_icon,
+            self.gr08_radius,
+            self.gr08_ink,
             self.placeholder.as_deref(),
             tree.state.downcast_ref::<State>(),
             viewport,
@@ -352,6 +412,10 @@ where
         }
 
         let state = tree.state.downcast_mut::<State>();
+        // gr08: asked for on every frame; it measures only an open menu.
+        if state.is_open.load(Ordering::Relaxed) {
+            state.gr08_shape_all(&self.selections);
+        }
 
         overlay(
             layout,
@@ -359,7 +423,7 @@ where
             state,
             self.gap,
             self.padding,
-            self.text_size.unwrap_or(14.0),
+            self.text_size.unwrap_or_else(|| crate::font::text_px(14.0)),
             self.text_line_height,
             self.font,
             &self.selections,
@@ -368,6 +432,7 @@ where
             self.on_selected.as_ref(),
             translation,
             None,
+            self.gr08_ink,
         )
     }
 
@@ -410,6 +475,18 @@ pub struct State {
     hashes: Vec<u64>,
     selections: Vec<crate::Plain>,
     popup_id: window::Id,
+    /// gr08: the hash each option's text should be shaped from (`hashes`
+    /// holds what it was shaped from), and how to shape it.
+    gr08_wanted: Vec<u64>,
+    gr08_shape: Option<Gr08Shape>,
+}
+
+/// gr08: the text an option is shaped with.
+#[derive(Debug, Clone, Copy)]
+struct Gr08Shape {
+    size: f32,
+    line_height: text::LineHeight,
+    font: crate::font::Font,
 }
 
 impl State {
@@ -429,6 +506,39 @@ impl State {
             popup_id: window::Id::unique(),
             close_operation: false,
             open_operation: false,
+            gr08_wanted: Vec::new(),
+            gr08_shape: None,
+        }
+    }
+
+    /// gr08: shapes option `i` if its text changed since it was shaped.
+    fn gr08_shape_one<S: AsRef<str>>(&mut self, selections: &[S], i: usize) {
+        let Some(shape) = self.gr08_shape else { return };
+        let (Some(label), Some(&wanted)) = (selections.get(i), self.gr08_wanted.get(i)) else {
+            return;
+        };
+        if self.hashes[i] == wanted {
+            return;
+        }
+        self.hashes[i] = wanted;
+        self.selections[i].update(Text {
+            content: label.as_ref(),
+            bounds: Size::INFINITE,
+            size: iced::Pixels(shape.size),
+            line_height: shape.line_height,
+            font: shape.font,
+            align_x: text::Alignment::Left,
+            align_y: alignment::Vertical::Top,
+            shaping: text::Shaping::Advanced,
+            wrapping: text::Wrapping::default(),
+            ellipsize: text::Ellipsize::default(),
+        });
+    }
+
+    /// gr08: shapes every option not shaped yet (before the menu opens).
+    fn gr08_shape_all<S: AsRef<str>>(&mut self, selections: &[S]) {
+        for i in 0..selections.len() {
+            self.gr08_shape_one(selections, i);
         }
     }
 }
@@ -462,7 +572,7 @@ pub fn layout(
     font: Option<crate::font::Font>,
     selection: Option<(&str, &mut crate::Plain)>,
     placeholder: Option<&str>,
-    has_icons: bool,
+    icon_size: f32,
 ) -> layout::Node {
     let limits = limits.width(width).height(Length::Shrink).shrink(padding);
 
@@ -514,8 +624,6 @@ pub fn layout(
         _ => 0.0,
     };
 
-    let icon_size = if has_icons { 24.0 } else { 0.0 };
-
     let size = {
         let intrinsic = Size::new(
             max_width + icon_size + gap + 16.0,
@@ -566,6 +674,8 @@ pub fn update<
     let open = |shell: &mut Shell<'_, Message>,
                 state: &mut State,
                 on_selected: Arc<dyn Fn(usize) -> Message + Send + Sync + 'static>| {
+        // gr08: the menu measures every option.
+        state.gr08_shape_all(selections);
         state.is_open.store(true, Ordering::Relaxed);
         shell.request_redraw();
         let mut hovered_guard = state.hovered_option.lock().unwrap();
@@ -640,7 +750,7 @@ pub fn update<
                             &state,
                             gap,
                             padding,
-                            text_size.unwrap_or(14.0),
+                            text_size.unwrap_or_else(|| crate::font::text_px(14.0)),
                             selections.clone(),
                             icons.clone(),
                             selected_option,
@@ -820,7 +930,7 @@ pub fn overlay<'a, S: AsRef<str> + Send + Sync + Clone + 'static, Message: std::
     gap: f32,
     padding: Padding,
     text_size: f32,
-    _text_line_height: text::LineHeight,
+    text_line_height: text::LineHeight,
     _font: Option<crate::font::Font>,
     selections: &'a [S],
     icons: &'a [icon::Handle],
@@ -828,12 +938,15 @@ pub fn overlay<'a, S: AsRef<str> + Send + Sync + Clone + 'static, Message: std::
     on_selected: &'a dyn Fn(usize) -> Message,
     translation: Vector,
     close_on_selected: Option<Message>,
+    gr08_ink: Option<iced::Color>,
 ) -> Option<overlay::Element<'a, Message, crate::Theme, crate::Renderer>>
 where
     [S]: std::borrow::ToOwned,
 {
     if state.is_open.load(Ordering::Relaxed) {
         let bounds = layout.bounds();
+        // gr08: GNOME's compact list rows (the button keeps its own padding).
+        let padding = Padding { top: 4.0, bottom: 4.0, left: 16.0, right: 16.0 };
 
         let menu = Menu::new(
             state.menu.clone(),
@@ -849,32 +962,43 @@ where
             None,
             close_on_selected,
         )
-        .width({
+        ;
+        let menu_width = {
             let measure = |_label: &str, selection_paragraph: &crate::Paragraph| -> f32 {
                 selection_paragraph.min_width().round()
             };
 
-            let pad_width = padding.x().mul_add(2.0, 16.0);
-
             let icon_width = if icons.is_empty() { 0.0 } else { 24.0 };
 
-            selections
+            // gr08: SettingsSelect's card: the widest label (and its icon),
+            // 4 px of slack, 28 for the check, 18 of margins and the
+            // highlights' inset on both sides; never narrower than the button.
+            let widest = selections
                 .iter()
                 .zip(state.selections.iter_mut())
                 .map(|(label, selection)| measure(label.as_ref(), selection.raw()))
-                .fold(0.0, |next, current| current.max(next))
-                + gap
-                + pad_width
-                + icon_width
-        })
-        .padding(padding)
-        .text_size(text_size);
+                .fold(0.0, |next, current| current.max(next));
+            let _ = gap;
+            (widest + icon_width + 4.0 + 28.0 + 18.0
+                + 2.0 * crate::widget::dropdown::menu::GR08_ITEM_INSET)
+                .max(bounds.width)
+        };
+        // gr08: the rows keep the button's line height (the menu's own
+        // default, 1.3, made each row taller than the button's text).
+        let menu = menu
+            .width(menu_width)
+            .padding(padding)
+            .text_size(text_size)
+            .text_line_height(text_line_height)
+            .gr08_ink(gr08_ink);
 
+        // gr08: centered under the button, its arrow bridging the gap, as
+        // GNOME's popovers.
         let mut position = layout.position();
-        position.x -= padding.left;
+        position.x = bounds.center_x() - menu_width / 2.0;
         position.x += translation.x;
         position.y += translation.y;
-        Some(menu.overlay(position, bounds.height))
+        Some(menu.overlay(position, bounds.height + crate::widget::dropdown::menu::GR08_ARROW_GAP))
     } else {
         None
     }
@@ -894,6 +1018,9 @@ pub fn draw<'a, S>(
     font: crate::font::Font,
     selected: Option<&'a S>,
     icon: Option<&'a icon::Handle>,
+    (icon_size, text_at): (f32, f32),
+    gr08_radius: Option<f32>,
+    gr08_ink: Option<iced::Color>,
     placeholder: Option<&'a str>,
     state: &'a State,
     viewport: &Rectangle,
@@ -903,11 +1030,21 @@ pub fn draw<'a, S>(
     let bounds = layout.bounds();
     let is_mouse_over = cursor.is_over(bounds);
 
-    let style = if is_mouse_over {
+    // gr08: the open state too (its fill stays while the pointer is on the
+    // list), and the consumer's radius when it draws a pill underneath.
+    let mut style = if state.is_open.load(Ordering::Relaxed) {
+        theme.style(&(), pick_list::Status::Opened { is_hovered: is_mouse_over })
+    } else if is_mouse_over {
         theme.style(&(), pick_list::Status::Hovered)
     } else {
         theme.style(&(), pick_list::Status::Active)
     };
+    if let Some(radius) = gr08_radius {
+        style.border.radius = radius.into();
+    }
+    if let Some(ink) = gr08_ink {
+        style.text_color = ink;
+    }
 
     iced_core::Renderer::fill_quad(
         renderer,
@@ -944,12 +1081,18 @@ pub fn draw<'a, S>(
         if let Some(handle) = icon {
             let icon_bounds = Rectangle {
                 x: bounds.x,
-                y: bounds.y - (bounds.height / 2.0) - 2.0,
-                width: 20.0,
-                height: 20.0,
+                // gr08: `bounds.y` is the button's middle; upstream's 20 px
+                // icon stays where it was.
+                y: if icon_size == GR08_ICON.0 {
+                    bounds.y - (bounds.height / 2.0) - 2.0
+                } else {
+                    bounds.y - icon_size / 2.0
+                },
+                width: icon_size,
+                height: icon_size,
             };
 
-            bounds.x += 24.0;
+            bounds.x += text_at;
             icon::draw(renderer, handle, icon_bounds);
         }
 

@@ -232,7 +232,7 @@ where
             font_active: crate::font::semibold(),
             font_hovered: crate::font::default(),
             font_inactive: crate::font::default(),
-            font_size: 14.0,
+            font_size: crate::font::text_px(14.0),
             height: Length::Shrink,
             width: Length::Fill,
             spacing: 0,

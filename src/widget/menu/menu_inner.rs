@@ -640,6 +640,11 @@ impl<'b, Message: Clone + 'static> Menu<'b, Message> {
             self.main_offset as f32,
         );
 
+        // gr08: the wheel's glide (FastWheel), one frame at a time.
+        if let event::Event::Window(window::Event::RedrawRequested(now)) = event {
+            gr08_glide(self, shell, *now, viewport_size, overlay_offset);
+        }
+
         match event {
             event::Event::Keyboard(iced_widget::core::keyboard::Event::KeyPressed {
                 key:
@@ -654,14 +659,7 @@ impl<'b, Message: Clone + 'static> Menu<'b, Message> {
                 shell.capture_event();
             }
 
-            Mouse(WheelScrolled { delta }) => process_scroll_events(
-                self,
-                shell,
-                *delta,
-                overlay_cursor,
-                viewport_size,
-                overlay_offset,
-            ),
+            Mouse(WheelScrolled { delta }) => process_scroll_events(self, shell, *delta, overlay_cursor),
 
             Mouse(ButtonPressed(Left)) | Touch(FingerPressed { .. }) => {
                 self.tree.inner.with_data_mut(|data| {
@@ -1662,24 +1660,138 @@ where
     })
 }
 
+/// gr08: a long menu's wheel scroll: what is still to glide, its last
+/// frame, the last notch and its burst's boost, where the pointer was, and
+/// the menu it was over (each may be a popup, with a viewport of its own).
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct Gr08Wheel {
+    pending: f32,
+    tick: Option<iced_core::time::Instant>,
+    notch_at: Option<iced_core::time::Instant>,
+    boost: f32,
+    cursor: Point,
+    depth: usize,
+}
+
+impl Default for Gr08Wheel {
+    fn default() -> Self {
+        Self {
+            pending: 0.0,
+            tick: None,
+            notch_at: None,
+            boost: 1.0,
+            cursor: Point::ORIGIN,
+            depth: 0,
+        }
+    }
+}
+
+/// gr08: the wheel adds to what is still to glide as iced's
+/// `Scrollable::gr08_fast_wheel`, whose numbers it takes; [`gr08_glide`] moves the menu there frame by frame.
 fn process_scroll_events<Message>(
     menu: &mut Menu<'_, Message>,
     shell: &mut Shell<'_, Message>,
     delta: mouse::ScrollDelta,
     overlay_cursor: Point,
+) where
+    Message: Clone,
+{
+    use iced_widget::scrollable as feel;
+    use mouse::ScrollDelta;
+
+    let depth = menu.depth;
+    menu.tree.inner.with_data_mut(|state| {
+        if state.menu_states.is_empty() {
+            return;
+        }
+        let wheel = &mut state.gr08_wheel;
+        let delta_y = match delta {
+            ScrollDelta::Lines { y, .. } => {
+                let now = iced_core::time::Instant::now();
+                wheel.boost = feel::gr08_boost(
+                    wheel.boost,
+                    wheel.notch_at.map(|at| now.saturating_duration_since(at)),
+                    y,
+                );
+                wheel.notch_at = Some(now);
+                y * feel::GR08_NOTCH * wheel.boost
+            }
+            ScrollDelta::Pixels { y, .. } => y * feel::GR08_PAD_GAIN,
+        };
+        if delta_y == 0.0 {
+            return;
+        }
+        wheel.pending += delta_y;
+        wheel.cursor = overlay_cursor;
+        wheel.depth = depth;
+        if wheel.tick.is_none() {
+            wheel.tick = Some(iced_core::time::Instant::now());
+        }
+        shell.capture_event();
+        shell.request_redraw();
+    });
+}
+
+/// gr08: one frame of the wheel's glide: eases off part of what is still
+/// to glide; it stops where the menu can go no further.
+fn gr08_glide<Message>(
+    menu: &mut Menu<'_, Message>,
+    shell: &mut Shell<'_, Message>,
+    now: iced_core::time::Instant,
     viewport_size: Size,
     overlay_offset: Vector,
 ) where
     Message: Clone,
 {
-    use mouse::ScrollDelta;
+    use iced_widget::scrollable as feel;
 
+    let depth = menu.depth;
+    let step = menu.tree.inner.with_data_mut(|state| {
+        let wheel = &mut state.gr08_wheel;
+        if wheel.pending == 0.0 || wheel.depth != depth {
+            return None;
+        }
+        let dt = wheel
+            .tick
+            .map(|t| now.saturating_duration_since(t).as_secs_f32())
+            .unwrap_or(1.0 / 60.0)
+            .clamp(0.0, 0.05);
+        wheel.tick = Some(now);
+        let k = 1.0 - (-dt / feel::GR08_GLIDE).exp();
+        let rest = wheel.pending;
+        let step = if (rest - rest * k).abs() < 0.5 { rest } else { rest * k };
+        wheel.pending -= step;
+        Some((step, wheel.cursor))
+    });
+    let Some((step, cursor)) = step else { return };
+    let moved = scroll_menus(menu, step, cursor, viewport_size, overlay_offset);
     menu.tree.inner.with_data_mut(|state| {
-        let delta_y = match delta {
-            ScrollDelta::Lines { y, .. } => y * 60.0,
-            ScrollDelta::Pixels { y, .. } => y,
-        };
+        let wheel = &mut state.gr08_wheel;
+        if moved && wheel.pending != 0.0 {
+            shell.request_redraw();
+        } else {
+            wheel.pending = 0.0;
+            wheel.tick = None;
+        }
+    });
+    if moved {
+        shell.request_redraw();
+    }
+}
 
+/// Moves the menu under the pointer by `delta_y`, clamped to its ends.
+/// Whether it moved.
+fn scroll_menus<Message>(
+    menu: &mut Menu<'_, Message>,
+    delta_y: f32,
+    overlay_cursor: Point,
+    viewport_size: Size,
+    overlay_offset: Vector,
+) -> bool
+where
+    Message: Clone,
+{
+    menu.tree.inner.with_data_mut(|state| {
         let calc_offset_bounds = |menu_state: &MenuState, viewport_size: Size| -> (f32, f32) {
             // viewport space children bounds
             let children_bounds = menu_state.menu_bounds.children_bounds + overlay_offset;
@@ -1692,16 +1804,18 @@ fn process_scroll_events<Message>(
 
         // update
         if state.menu_states.is_empty() {
-            return;
+            false
         } else if state.menu_states.len() == 1 {
             let last_ms = &mut state.menu_states[0];
 
             if last_ms.index.is_none() {
-                return;
+                return false;
             }
 
             let (max_offset, min_offset) = calc_offset_bounds(last_ms, viewport_size);
-            last_ms.scroll_offset = (last_ms.scroll_offset + delta_y).clamp(min_offset, max_offset);
+            let was = last_ms.scroll_offset;
+            last_ms.scroll_offset = (was + delta_y).clamp(min_offset, max_offset);
+            last_ms.scroll_offset != was
         } else {
             // >= 2
             let max_index = state.menu_states.len() - 1;
@@ -1710,16 +1824,16 @@ fn process_scroll_events<Message>(
             if last_two[1].index.is_some() {
                 // scroll the last one
                 let (max_offset, min_offset) = calc_offset_bounds(&last_two[1], viewport_size);
-                last_two[1].scroll_offset =
-                    (last_two[1].scroll_offset + delta_y).clamp(min_offset, max_offset);
+                let was = last_two[1].scroll_offset;
+                last_two[1].scroll_offset = (was + delta_y).clamp(min_offset, max_offset);
+                last_two[1].scroll_offset != was
             } else {
                 if !last_two[0]
                     .menu_bounds
                     .children_bounds
                     .contains(overlay_cursor)
                 {
-                    shell.capture_event();
-                    return;
+                    return false;
                 }
 
                 // scroll the second last one
@@ -1733,11 +1847,10 @@ fn process_scroll_events<Message>(
                 last_two[1].menu_bounds.parent_bounds.y += clamped_delta_y;
                 last_two[1].menu_bounds.children_bounds.y += clamped_delta_y;
                 last_two[1].menu_bounds.check_bounds.y += clamped_delta_y;
+                clamped_delta_y != 0.0
             }
         }
-        shell.capture_event();
-        shell.request_redraw();
-    });
+    })
 }
 
 #[allow(clippy::pedantic)]

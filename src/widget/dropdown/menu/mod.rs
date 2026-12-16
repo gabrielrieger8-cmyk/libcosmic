@@ -3,6 +3,47 @@
 // SPDX-License-Identifier: MPL-2.0 AND MIT
 
 mod appearance;
+
+// gr08: GNOME popover rows: highlights 6 px in from the edge, radius 8.
+pub const GR08_ITEM_INSET: f32 = 6.0;
+/// gr08: the popover's arrow (GNOME's tail): its height, its base width,
+/// and the gap it bridges between the button and the list.
+const GR08_ARROW_H: f32 = 12.0;
+const GR08_ARROW_W: f32 = 20.0;
+/// 2 px of air between the button and the arrow's tip, then the arrow.
+pub const GR08_ARROW_GAP: f32 = 2.0 + GR08_ARROW_H;
+/// gr08: the options' icons in the list.
+const GR08_ROW_ICON: f32 = 16.0;
+
+/// The arrow outline (border color) and its fill (card color), pointing up;
+/// both 20 x 13 (SettingsSelect's beak: pointier than 45 degrees, a slightly
+/// rounded tip), its base 1 px over the list's border line to cover it. The
+/// fill is the outline moved 1.7 px down, 1 px in from both slopes.
+fn gr08_arrow_handles() -> &'static (svg::Handle, svg::Handle) {
+    static HANDLES: std::sync::OnceLock<(svg::Handle, svg::Handle)> = std::sync::OnceLock::new();
+    HANDLES.get_or_init(|| {
+        (
+            svg::Handle::from_memory(
+                &br##"<svg xmlns="http://www.w3.org/2000/svg" width="20" height="13" viewBox="0 0 20 13"><path d="M0 13 L8.4 1.4 Q10 -0.6 11.6 1.4 L20 13 Z" fill="#000"/></svg>"##[..],
+            ),
+            svg::Handle::from_memory(
+                &br##"<svg xmlns="http://www.w3.org/2000/svg" width="20" height="13" viewBox="0 0 20 13"><path d="M1.23 13 L8.4 3.1 Q10 1.1 11.6 3.1 L18.77 13 Z" fill="#000"/></svg>"##[..],
+            ),
+        )
+    })
+}
+const GR08_ITEM_RADIUS: f32 = 8.0;
+
+/// gr08: the selected option's check, as the app draws it (a symbolic svg
+/// tinted with the row's text color, and its size); libcosmic's own
+/// object-select when the app gives none.
+static GR08_CHECK: std::sync::OnceLock<(svg::Handle, f32)> = std::sync::OnceLock::new();
+
+/// gr08: sets the check every dropdown list draws by its selected option,
+/// once, at startup.
+pub fn gr08_set_check(handle: svg::Handle, size: f32) {
+    let _ = GR08_CHECK.set((handle, size));
+}
 use std::borrow::Cow;
 use std::sync::{Arc, Mutex};
 
@@ -39,6 +80,7 @@ where
     text_size: Option<f32>,
     text_line_height: text::LineHeight,
     style: (),
+    gr08_ink: Option<iced::Color>,
 }
 
 impl<'a, S: AsRef<str>, Message: 'a + std::clone::Clone> Menu<'a, S, Message>
@@ -71,6 +113,7 @@ where
             text_line_height: text::LineHeight::default(),
             style: Default::default(),
             close_on_selected,
+            gr08_ink: None,
         }
     }
 
@@ -89,6 +132,12 @@ where
     /// Sets the text size of the [`Menu`].
     pub fn text_size(mut self, text_size: impl Into<Pixels>) -> Self {
         self.text_size = Some(text_size.into().0);
+        self
+    }
+
+    /// gr08: the rows' and the check's ink, instead of the theme's.
+    pub fn gr08_ink(mut self, ink: Option<iced::Color>) -> Self {
+        self.gr08_ink = ink;
         self
     }
 
@@ -154,7 +203,14 @@ struct Overlay<'a, Message> {
     target_height: f32,
     style: (),
     position: Point,
+    /// gr08: the x the arrow points at (the button's center).
+    anchor_x: f32,
 }
+
+/// gr08: the list never grows past this, and keeps this far from the
+/// window's edges, so its border always shows.
+const GR08_MAX_HEIGHT: f32 = 360.0;
+const GR08_EDGE_MARGIN: f32 = 8.0;
 
 impl<'a, Message: Clone + 'a> Overlay<'a, Message> {
     pub fn new<S: AsRef<str>>(
@@ -179,6 +235,7 @@ impl<'a, Message: Clone + 'a> Overlay<'a, Message> {
             text_line_height,
             style,
             close_on_selected,
+            gr08_ink,
         } = menu;
 
         let mut container = Container::new(Scrollable::new(
@@ -193,9 +250,19 @@ impl<'a, Message: Clone + 'a> Overlay<'a, Message> {
                 text_size,
                 text_line_height,
                 padding,
+                gr08_ink,
             })
-            .padding(padding),
+            // gr08: 6 px of air above and below the rows; the highlights
+            // keep their own 6 px inset on the sides.
+            .padding(Padding { top: 6.0, bottom: 6.0, left: 0.0, right: 0.0 }),
+        )
+        // gr08: no scrollbar, as GNOME's dropdown lists (the wheel scrolls,
+        // as gr08-shell's FastWheel).
+        .direction(iced_widget::scrollable::Direction::Vertical(
+            iced_widget::scrollable::Scrollbar::hidden(),
         ))
+        .gr08_fast_wheel(true)
+        .class(crate::style::iced::Scrollable::Minimal))
         .class(crate::style::Container::Dropdown);
 
         state
@@ -208,36 +275,36 @@ impl<'a, Message: Clone + 'a> Overlay<'a, Message> {
             width,
             target_height,
             style,
+            anchor_x: position.x + width / 2.0,
             position,
         }
     }
 
     fn _layout(&mut self, renderer: &crate::Renderer, bounds: Size) -> layout::Node {
-        let space_below = bounds.height - (self.position.y + self.target_height);
-        let space_above = self.position.y;
+        // gr08: below the button unless it barely fits there and there is
+        // more room above; at most GR08_MAX_HEIGHT tall, GR08_EDGE_MARGIN
+        // clear of the window's edges, and kept inside them sideways.
+        let space_below = bounds.height - (self.position.y + self.target_height) - GR08_EDGE_MARGIN;
+        let space_above = self.position.y - GR08_ARROW_GAP - GR08_EDGE_MARGIN;
+        let below = space_below >= 200.0 || space_below >= space_above;
+        let max_height = if below { space_below } else { space_above }.clamp(0.0, GR08_MAX_HEIGHT);
 
-        let limits = layout::Limits::new(
-            Size::ZERO,
-            Size::new(
-                bounds.width - self.position.x,
-                if space_below > space_above {
-                    space_below
-                } else {
-                    space_above
-                },
-            ),
-        )
-        .width(self.width);
+        let limits = layout::Limits::new(Size::ZERO, Size::new(self.width, max_height)).width(self.width);
 
         let node = self
             .state
             .with_data_mut(|tree| self.container.layout(tree, renderer, &limits));
 
         let node_size = node.size();
-        node.move_to(if space_below > space_above {
-            self.position + Vector::new(0.0, self.target_height)
+        let x = self
+            .position
+            .x
+            .min(bounds.width - GR08_EDGE_MARGIN - node_size.width)
+            .max(GR08_EDGE_MARGIN);
+        node.move_to(if below {
+            Point::new(x, self.position.y + self.target_height)
         } else {
-            self.position - Vector::new(0.0, node_size.height)
+            Point::new(x, self.position.y - node_size.height - GR08_ARROW_GAP)
         })
     }
 
@@ -291,11 +358,53 @@ impl<'a, Message: Clone + 'a> Overlay<'a, Message> {
                     color: appearance.border_color,
                     radius: appearance.border_radius,
                 },
-                shadow: Shadow::default(),
+                // gr08: the soft shadow of a GNOME popover.
+                shadow: Shadow {
+                    color: iced::Color::from_rgba(0.0, 0.0, 0.0, 0.18),
+                    offset: iced::Vector::new(0.0, 2.0),
+                    blur_radius: 12.0,
+                },
                 snap: true,
             },
             appearance.background,
         );
+
+        // gr08: the arrow, on the edge that faces the button, at its center.
+        if let iced_core::Background::Color(fill) = appearance.background {
+            let below = bounds.y >= self.position.y;
+            let (outline, inner) = gr08_arrow_handles();
+            // At the button's center, but never past the rounded corners.
+            let inset = appearance.border_radius.top_left.max(appearance.border_radius.bottom_left) + 4.0;
+            let center = self.anchor_x.clamp(
+                bounds.x + inset + GR08_ARROW_W / 2.0,
+                (bounds.x + bounds.width - inset - GR08_ARROW_W / 2.0).max(bounds.x + inset + GR08_ARROW_W / 2.0),
+            );
+            let x = (center - GR08_ARROW_W / 2.0).round();
+            // The outline is the border as it shows over the card: the
+            // border's color laid on the fill, opaque, so it matches the
+            // list's edge instead of mixing with what is behind.
+            let b = appearance.border_color;
+            let edge = iced::Color {
+                r: fill.r + (b.r - fill.r) * b.a,
+                g: fill.g + (b.g - fill.g) * b.a,
+                b: fill.b + (b.b - fill.b) * b.a,
+                a: fill.a,
+            };
+            let arrow = if below {
+                Rectangle { x, y: bounds.y - GR08_ARROW_H, width: GR08_ARROW_W, height: GR08_ARROW_H + 1.0 }
+            } else {
+                Rectangle { x, y: bounds.y + bounds.height - 1.0, width: GR08_ARROW_W, height: GR08_ARROW_H + 1.0 }
+            };
+            let rotation = if below { 0.0 } else { std::f32::consts::PI };
+            let clip = arrow.expand(1.0);
+            svg::Renderer::draw_svg(
+                renderer,
+                svg::Svg::new(outline.clone()).color(edge).rotation(rotation),
+                arrow,
+                clip,
+            );
+            svg::Renderer::draw_svg(renderer, svg::Svg::new(inner.clone()).color(fill).rotation(rotation), arrow, clip);
+        }
 
         self.state.with_data(|tree| {
             self.container
@@ -422,6 +531,7 @@ where
     padding: Padding,
     text_size: Option<f32>,
     text_line_height: text::LineHeight,
+    gr08_ink: Option<iced::Color>,
 }
 
 impl<S: AsRef<str>, Message> Widget<Message, crate::Theme, crate::Renderer> for List<'_, S, Message>
@@ -576,7 +686,12 @@ where
         _cursor: mouse::Cursor,
         viewport: &Rectangle,
     ) {
-        let appearance = theme.appearance(&());
+        let mut appearance = theme.appearance(&());
+        if let Some(ink) = self.gr08_ink {
+            appearance.text_color = ink;
+            appearance.hovered_text_color = ink;
+            appearance.selected_text_color = ink;
+        }
         let bounds = layout.bounds();
 
         let text_size = self
@@ -604,8 +719,9 @@ where
             let hovered_guard = self.hovered_option.lock().unwrap();
 
             let (color, font) = if self.selected_option == Some(i) {
-                let item_x = bounds.x + appearance.border_width;
-                let item_width = appearance.border_width.mul_add(-2.0, bounds.width);
+                // gr08: highlights inset from the edge, with their own radius.
+                let item_x = bounds.x + GR08_ITEM_INSET;
+                let item_width = GR08_ITEM_INSET.mul_add(-2.0, bounds.width);
 
                 renderer.fill_quad(
                     renderer::Quad {
@@ -615,7 +731,7 @@ where
                             ..bounds
                         },
                         border: Border {
-                            radius: appearance.border_radius,
+                            radius: GR08_ITEM_RADIUS.into(),
                             ..Default::default()
                         },
                         shadow: Shadow::default(),
@@ -624,23 +740,29 @@ where
                     appearance.selected_background,
                 );
 
-                let svg_handle =
-                    iced_core::Svg::new(crate::widget::common::object_select().clone())
-                        .color(appearance.selected_text_color)
-                        .border_radius(appearance.border_radius);
+                // gr08: the app's check if it gave one, centered in a 15 px
+                // slot 8 px in from the highlight's right end.
+                let (handle, size) = GR08_CHECK
+                    .get()
+                    .cloned()
+                    .unwrap_or_else(|| (crate::widget::common::object_select().clone(), 16.0));
+                let svg_handle = iced_core::Svg::new(handle)
+                    .color(appearance.selected_text_color)
+                    .border_radius(appearance.border_radius);
 
                 let bounds = Rectangle {
-                    x: item_x + item_width - 16.0 - 8.0,
-                    y: bounds.y + (bounds.height / 2.0 - 8.0),
-                    width: 16.0,
-                    height: 16.0,
+                    x: item_x + item_width - 8.0 - (15.0 + size) / 2.0,
+                    y: bounds.y + (bounds.height - size) / 2.0,
+                    width: size,
+                    height: size,
                 };
                 svg::Renderer::draw_svg(renderer, svg_handle, bounds, bounds);
 
-                (appearance.selected_text_color, crate::font::semibold())
+                (appearance.selected_text_color, crate::font::default())
             } else if *hovered_guard == Some(i) {
-                let item_x = bounds.x + appearance.border_width;
-                let item_width = appearance.border_width.mul_add(-2.0, bounds.width);
+                // gr08: highlights inset from the edge, with their own radius.
+                let item_x = bounds.x + GR08_ITEM_INSET;
+                let item_width = GR08_ITEM_INSET.mul_add(-2.0, bounds.width);
 
                 renderer.fill_quad(
                     renderer::Quad {
@@ -650,7 +772,7 @@ where
                             ..bounds
                         },
                         border: Border {
-                            radius: appearance.border_radius,
+                            radius: GR08_ITEM_RADIUS.into(),
                             ..Default::default()
                         },
                         shadow: Shadow::default(),
@@ -672,11 +794,14 @@ where
             };
 
             if let Some(handle) = self.icons.get(i) {
+                // gr08: a 16 px icon centered on the row (`bounds.y` is its
+                // middle here); the text 8 px after it, as SettingsSelect's
+                // rows.
                 let icon_bounds = Rectangle {
                     x: bounds.x,
-                    y: bounds.y + 8.0 - (bounds.height / 2.0),
-                    width: 20.0,
-                    height: 20.0,
+                    y: bounds.y - GR08_ROW_ICON / 2.0,
+                    width: GR08_ROW_ICON,
+                    height: GR08_ROW_ICON,
                 };
 
                 bounds.x += 24.0;

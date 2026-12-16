@@ -231,6 +231,10 @@ pub mod icon;
 pub use icon::{Icon, icon};
 
 pub mod id_container;
+
+/// gr08: fade, move and scale content for animations.
+pub mod motion;
+pub use motion::{Motion, motion};
 #[doc(inline)]
 pub use id_container::{IdContainer, id_container};
 
